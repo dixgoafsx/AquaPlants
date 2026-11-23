@@ -1,0 +1,45 @@
+{
+  "mediciones_historicas": {
+    "required": [
+      "id_dispositivo",
+      "id_sensor",
+      "id_cultivo",
+      "tipo_variable",
+      "valor",
+      "unidad",
+      "timestamp",
+      "event_id"
+    ],
+    "properties": {
+      "id_dispositivo": "string",
+      "id_sensor": "string",
+      "id_cultivo": "string",
+      "tipo_variable": "string",
+      "valor": "number",
+      "unidad": "string",
+      "timestamp": "date",
+      "event_id": "string"
+    },
+    "indexes": [
+      ["timestamp", -1],
+      ["id_cultivo", 1, "tipo_variable", 1, "timestamp", -1],
+      ["id_dispositivo", 1, "timestamp", -1],
+      ["event_id", 1]
+    ],
+    "uniqueIndexes": [["event_id", 1]]
+  },
+  "bitacora_auditoria": {
+    "required": ["accion", "entidad", "id_entidad", "usuario_id", "ip", "timestamp"],
+    "properties": {
+      "usuario_id": "string|null",
+      "ip": "string|null",
+      "accion": "string",
+      "entidad": "string",
+      "id_entidad": "string",
+      "detalle_antes": "object|null",
+      "detalle_despues": "object|null",
+      "timestamp": "date"
+    },
+    "indexes": [["timestamp", -1]]
+  }
+}

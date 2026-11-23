@@ -1,0 +1,1 @@
+web: python -m alembic upgrade head && PYTHONPATH=backend uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips="${FORWARDED_ALLOW_IPS:-127.0.0.1}" --log-config logging.json

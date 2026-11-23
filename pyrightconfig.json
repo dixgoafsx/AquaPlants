@@ -1,0 +1,6 @@
+{
+  "include": ["backend", "migrations", "iot_simulator"],
+  "extraPaths": ["backend"],
+  "pythonVersion": "3.11",
+  "typeCheckingMode": "basic"
+}
