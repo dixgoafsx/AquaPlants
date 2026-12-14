@@ -22,19 +22,19 @@ Plataforma web de monitoreo hidropónico/aeropónico: FastAPI, PostgreSQL para d
 ├── iot_simulator/aquabrain_simulator.py
 ├── Dockerfile                  # imagen multi-stage, usuario no-root, web + API
 ├── Procfile
-├── docker-compose.yml          # API + PostgreSQL; MongoDB Atlas externo
+├── docker-compose.yml          # API + PostgreSQL; MongoDB local opcional por perfil
 └── .env.example
 ```
 
 ## Local con Docker
 
-1. Copia `.env.example` a `.env` si aún no existe. En este workspace ya se incluye un `.env` local ignorado por Git. Reemplaza todos los placeholders, en especial `POSTGRES_PASSWORD`, el mismo password en `DATABASE_URL`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` y la URI real de MongoDB Atlas. Configura en Atlas un usuario de base de datos y acceso de red para tu equipo. Codifica caracteres reservados en las credenciales incluidas en una URI.
+1. Copia `.env.example` a `.env` si aún no existe. En este workspace ya se incluye un `.env` local ignorado por Git. Reemplaza los placeholders de `POSTGRES_PASSWORD`, `DATABASE_URL`, `JWT_SECRET`, `ADMIN_EMAIL` y `ADMIN_PASSWORD`. La URI local de MongoDB es `mongodb://mongo:27017/aquaplants`; para nube, configura el `MONGO_URI` remoto en las variables de entorno o el gestor de secretos del despliegue. Codifica caracteres reservados en las credenciales incluidas en una URI.
 2. Abre Docker Desktop y espera a que indique que el motor está activo.
-3. Ejecuta `docker compose config` para validar la configuración y luego `docker compose up --build`.
-4. Abre `http://localhost:8000` para la aplicación y `/docs` para OpenAPI. El administrador inicial se crea idempotentemente usando `ADMIN_EMAIL` y `ADMIN_PASSWORD`; `/health` comprueba PostgreSQL y MongoDB Atlas.
+3. Ejecuta `docker compose --profile local config --quiet` para validar la configuración sin imprimir variables sensibles y luego `docker compose --profile local up --build`.
+4. Abre `http://localhost:8000` para la aplicación y `/docs` para OpenAPI. El administrador inicial se crea idempotentemente usando `ADMIN_EMAIL` y `ADMIN_PASSWORD`; `/health` comprueba PostgreSQL y el MongoDB local.
 5. Configura SMTP antes de probar recuperación por correo. El API responde de forma genérica aunque la cuenta no exista.
 
-El Compose local ejecuta en `ENVIRONMENT=development` sobre HTTP para pruebas. PostgreSQL queda en la red privada de Compose y MongoDB se conecta a Atlas mediante `MONGO_URI`. En nube/VPS usa `ENVIRONMENT=production`, HTTPS en el ingress y un `ALLOWED_ORIGINS` con el origen real del sitio. La aplicación sirve frontend y API desde el mismo origen. No publiques los puertos de PostgreSQL ni el puerto interno de la aplicación sin un proxy TLS.
+El perfil `local` activa MongoDB 7 y su volumen persistente; no es obligatorio en nube. PostgreSQL y MongoDB quedan en la red privada de Compose. Para despliegues sin Atlas no se crea ni se requiere el contenedor local: entrega el `MONGO_URI` remoto desde el entorno/gestor de secretos (las variables del proceso prevalecen sobre `.env`). En nube/VPS usa `ENVIRONMENT=production`, HTTPS en el ingress y un `ALLOWED_ORIGINS` con el origen real del sitio. La aplicación sirve frontend y API desde el mismo origen. No publiques los puertos de PostgreSQL ni el puerto interno de la aplicación sin un proxy TLS.
 
 ## Roles y flujo CRUD de demostración
 
@@ -49,7 +49,7 @@ El backend aplica roles explícitos; ocultar secciones en el navegador no sustit
 Para preparar la demo con cuentas y datos de producción de ejemplo, habilita el seed opcional solo en el `.env` local ignorado por Git:
 
 1. Define `DEMO_SEED_ENABLED=true`, `DEMO_SUPERVISOR_EMAIL`, `DEMO_SUPERVISOR_PASSWORD`, `DEMO_CLIENT_EMAIL` y `DEMO_CLIENT_PASSWORD`. Usa correos locales de prueba y contraseñas únicas de al menos 12 caracteres; no reutilices credenciales reales ni las guardes en Git.
-2. Ejecuta `docker compose up --build`. El seed crea de forma repetible al Supervisor y al Cliente, una instalación, un cultivo/lote de lechuga, una asignación al Supervisor y un pedido/lote en preparación para el Cliente. No imprime contraseñas ni modifica la contraseña de cuentas que ya existan. El seed se rechaza en `ENVIRONMENT=production`.
+2. Ejecuta `docker compose --profile local up --build`. El seed crea de forma repetible al Supervisor y al Cliente, una instalación, un cultivo/lote de lechuga, una asignación al Supervisor y un pedido/lote en preparación para el Cliente. No imprime contraseñas ni modifica la contraseña de cuentas que ya existan. El seed se rechaza en `ENVIRONMENT=production`.
 3. Inicia sesión con el administrador de `ADMIN_EMAIL`/`ADMIN_PASSWORD`: en **Administración** puedes editar/activar/desactivar usuarios, configurar cultivos y asignar existencias de lotes a clientes. Crear una asignación descuenta existencias; cancelarla o eliminarla antes del despacho las devuelve.
 4. Inicia sesión como Supervisor: verá las vistas operativas separadas y solo los cultivos asignados; puede crear otro cultivo dentro de una instalación con al menos un cultivo asignado, editar sus parámetros productivos y archivarlo.
 5. Inicia sesión como Cliente: la vista **Mis productos / pedidos** muestra fase productiva, cantidad comprometida, calidad y fechas de disponibilidad/entrega. Puede crear solicitudes, editar las pendientes o cancelar mientras el pedido no esté despachado.
@@ -80,7 +80,7 @@ Ejecuta las pruebas locales con `python -m unittest discover -s tests -v`.
 
 ### Guion breve de demostracion
 
-1. Con Atlas configurado, Docker Desktop activo y Compose levantado, comprueba `http://localhost:8000/health` (debe indicar `status: ok`) y abre `/docs`. Inicia sesión con `ADMIN_EMAIL` y `ADMIN_PASSWORD`.
+1. Con Docker Desktop activo y Compose iniciado con `--profile local`, comprueba `http://localhost:8000/health` (debe indicar `status: ok`) y abre `/docs`. Inicia sesión con `ADMIN_EMAIL` y `ADMIN_PASSWORD`.
 2. En **Administración** crea una instalación y un AquaBrain; en **Cultivos** registra el lote con sus parámetros productivos. Conserva los IDs mostrados; crea sensores para `ph`, `humedad`, `temperatura`, `caudal`, `consumo_hidrico`, `nutrientes` y `fotoperiodo`, con las unidades que usa el simulador (`pH`, `%`, `°C`, `L/min`, `L`, `mS/cm`, `h`). La clave API del dispositivo solo se muestra al crearlo: guárdala para la prueba.
 3. Crea umbrales para el cultivo; por ejemplo, `ph` entre `6.3` y `7.0` puede producir alertas con las lecturas simuladas. El panel de Estado e Historial muestra las ingestas y Alertas permite revisar/atender las que salgan del rango.
 4. En PowerShell configura las variables con la clave y UUID de cada sensor y arranca el simulador:

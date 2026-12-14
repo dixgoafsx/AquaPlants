@@ -5,6 +5,15 @@ import { renderTimeSeries } from "./components/time-series-chart.js";
 
 const $ = (selector) => document.querySelector(selector);
 const monitoredVariables = ["caudal", "consumo_hidrico", "nutrientes", "fotoperiodo", "ph", "temperatura", "humedad"];
+const variableLabels = {
+  caudal: "Caudal",
+  consumo_hidrico: "Consumo hídrico",
+  nutrientes: "Nutrientes",
+  fotoperiodo: "Fotoperiodo",
+  ph: "pH",
+  temperatura: "Temperatura",
+  humedad: "Humedad",
+};
 const roles = ["Administrador", "Supervisor", "Cliente"];
 const pageSize = 50;
 const phaseLabels = {
@@ -48,6 +57,7 @@ let cachedOrders = [];
 let cachedCrops = [];
 let cachedUsers = [];
 let cachedAllocations = [];
+let dashboardCrops = [];
 
 function notify(message, target = "#toast") {
   const element = $(target);
@@ -196,15 +206,66 @@ function renderHistoryPage() {
 }
 
 async function refreshDashboard() {
+  renderDashboardState($("#summary"), "Cargando resumen...");
+  renderDashboardState($("#dashboard-crops"), "Cargando cultivos...");
+  renderDashboardState($("#averages"), "Cargando promedios...");
+  if (activeView === "dashboard") {
+    renderDashboardState($("#compare-rows"), "Cargando comparación...");
+    $("#compare-message").textContent = "";
+  }
   try {
     const data = await api("/dashboard");
+    if (!Number.isFinite(data.active_alerts) || !Number.isFinite(data.offline_devices)
+        || !Array.isArray(data.crops) || !Array.isArray(data.averages_24h)) {
+      throw new Error("La respuesta del dashboard no tiene el formato esperado.");
+    }
+    dashboardCrops = data.crops;
+    const offlineNames = Array.isArray(data.offline_device_names) ? data.offline_device_names : [];
+    const offlineSummary = data.offline_devices && offlineNames.length
+      ? `Sin conexión: ${offlineNames.slice(0, 3).join(", ")}${offlineNames.length > 3 ? ` y ${offlineNames.length - 3} más` : ""}`
+      : data.offline_devices ? "Revisar conectividad" : "Sin equipos offline";
     $("#summary").replaceChildren(
-      statusCard("Alertas activas", data.active_alerts, data.active_alerts ? "En alerta" : "Normal", data.active_alerts ? "⚠" : "✔"),
-      statusCard("Dispositivos offline", data.offline_devices, data.offline_devices ? "Sin conexión" : "En línea", data.offline_devices ? "🔴" : "🟢"),
-      statusCard("Cultivos monitoreados", data.crops.length, "Estado actualizado", "🌱"),
+      statusCard("Alertas sin confirmar", data.active_alerts, data.active_alerts ? "Requieren revisión" : "Sin alertas pendientes", data.active_alerts ? "⚠" : "✔", data.active_alerts ? "alert" : "normal"),
+      statusCard("Dispositivos offline", data.offline_devices, offlineSummary, data.offline_devices ? "🔴" : "🟢", data.offline_devices ? "warning" : "normal"),
+      statusCard("Cultivos activos", data.crops.length, "Incluye cultivos visibles para tu rol", "🌱", data.crops.length ? "normal" : "neutral"),
     );
-    $("#averages").replaceChildren(...data.averages_24h.map((average) =>
-      statusCard(`Promedio ${average.variable}`, `${average.average} ${average.unit}`, "Últimas 24 horas", "∑")));
+    const cropCards = data.crops.map((crop) => {
+      const noStock = Number(crop.available_quantity) <= 0;
+      const state = crop.health_status === "critical"
+        ? "alert"
+        : crop.health_status === "warning" || !crop.device_online || noStock
+          ? "warning"
+          : "normal";
+      const stock = `${crop.available_quantity} ${crop.quantity_unit}`;
+      const deviceState = crop.device_online ? "Dispositivo en línea" : "Dispositivo sin conexión";
+      const cropHealth = healthLabels[crop.health_status] || crop.health_status;
+      return statusCard(
+        `${crop.name} · ${phaseLabels[crop.production_phase] || crop.production_phase}`,
+        stock,
+        `${cropHealth} · ${noStock ? "Sin existencias" : "Existencia disponible"} · ${deviceState} · Fecha ${formatDate(crop.estimated_availability)}`,
+        state === "alert" ? "⚠" : state === "warning" ? "◉" : "🌱",
+        state,
+      );
+    });
+    if (cropCards.length) {
+      $("#dashboard-crops").replaceChildren(...cropCards);
+    } else {
+      renderDashboardState($("#dashboard-crops"), "No hay cultivos activos visibles para esta cuenta.");
+    }
+    const averages = data.averages_24h.filter((average) => monitoredVariables.includes(average.variable));
+    const averageCards = averages.map((average) =>
+      statusCard(
+        `Promedio ${variableLabels[average.variable] || average.variable}`,
+        `${average.average} ${average.unit}`,
+        "Últimas 24 horas",
+        "∑",
+        "neutral",
+      ));
+    if (averageCards.length) {
+      $("#averages").replaceChildren(...averageCards);
+    } else {
+      renderDashboardState($("#averages"), "Sin mediciones en las últimas 24 horas.");
+    }
     const cards = $("#crop-cards");
     cards.replaceChildren();
     data.crops.forEach((crop) => {
@@ -212,8 +273,9 @@ async function refreshDashboard() {
       cards.append(statusCard(
         `${crop.name} · ${phaseLabels[crop.production_phase] || crop.production_phase}`,
         `${crop.available_quantity} ${crop.quantity_unit}`,
-        `${healthLabels[crop.health_status] || crop.health_status} · Disponible ${formatDate(crop.estimated_availability)}`,
+        `${healthLabels[crop.health_status] || crop.health_status} · ${crop.device_status} · Disponible ${formatDate(crop.estimated_availability)}`,
         crop.health_status === "critical" ? "⚠" : "🌱",
+        crop.health_status === "critical" ? "alert" : crop.health_status === "warning" || !crop.device_online ? "warning" : "normal",
       ));
       monitoredVariables.forEach((variable) => {
         const reading = byVariable.get(variable);
@@ -221,13 +283,16 @@ async function refreshDashboard() {
         const state = !reading ? "Sin datos" : reading.status === "alert" ? "En alerta" : "Normal";
         const timestamp = reading ? ` · ${formatTimestamp(reading.timestamp)}` : "";
         cards.append(statusCard(
-          `${crop.name} · ${variable}`,
+          `${crop.name} · ${variableLabels[variable] || variable}`,
           reading ? `${reading.valor} ${reading.unidad}` : "—",
           `${state}${timestamp} · ${crop.device_status}`,
           icon,
+          !reading ? "neutral" : reading.status === "alert" ? "alert" : "normal",
         ));
       });
     });
+    if (!data.crops.length) renderDashboardState(cards, "No hay cultivos activos visibles para esta cuenta.");
+    $("#dashboard-updated").textContent = `Actualizado ${formatTimestamp(new Date().toISOString())}`;
     const cropSelect = $("#crop-filter");
     if (cropSelect) {
       const selected = cropSelect.value;
@@ -237,27 +302,94 @@ async function refreshDashboard() {
     }
     if (activeView === "dashboard") await refreshComparison();
   } catch (error) {
+    dashboardCrops = [];
+    renderDashboardState($("#summary"), `No se pudo cargar el resumen: ${error.message}`, { error: true, retry: refreshDashboard });
+    renderDashboardState($("#dashboard-crops"), "No se pudo cargar la disponibilidad de cultivos.", { error: true, retry: refreshDashboard });
+    renderDashboardState($("#averages"), "No se pudieron cargar los promedios.", { error: true, retry: refreshDashboard });
+    renderDashboardState($("#crop-cards"), "No se pudo cargar el estado de cultivos.", { error: true, retry: refreshDashboard });
+    if (activeView === "dashboard") {
+      renderDashboardState($("#compare-rows"), "No se pudo cargar la comparación porque falló el resumen.", { error: true, retry: refreshDashboard });
+    }
     if (!auth.getToken()) showLogin();
-    notify(error.message);
+    else notify(error.message);
+  }
+}
+
+function renderDashboardState(container, message, options = {}) {
+  container.replaceChildren();
+  const state = document.createElement("div");
+  state.className = `dashboard-state${options.error ? " dashboard-state--error" : ""}`;
+  state.setAttribute("role", options.error ? "alert" : "status");
+  const text = document.createElement("p");
+  text.textContent = message;
+  state.append(text);
+  if (options.retry) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-sm btn-outline-success";
+    button.textContent = "Reintentar";
+    button.addEventListener("click", options.retry);
+    state.append(button);
+  }
+  if (container.tagName === "TBODY") {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 5;
+    cell.append(state);
+    row.append(cell);
+    container.append(row);
+  } else {
+    container.append(state);
   }
 }
 
 async function refreshComparison() {
-  const rows = await api(`/dashboard/compare?variable=${encodeURIComponent($("#compare-variable").value)}`);
   const tbody = $("#compare-rows");
-  tbody.replaceChildren();
-  rows.forEach((item) => {
-    const reading = item.measurement;
-    const row = document.createElement("tr");
-    [
-      item.crop_name,
-      reading ? reading.valor : "—",
-      reading ? reading.unidad : "—",
-      reading ? formatTimestamp(reading.timestamp) : "—",
-      reading ? "Con datos" : "Sin datos",
-    ].forEach((value) => addCell(row, value));
-    tbody.append(row);
-  });
+  const variable = $("#compare-variable").value;
+  renderDashboardState(tbody, "Cargando comparación...");
+  $("#compare-message").textContent = "";
+  try {
+    const rows = await api(`/dashboard/compare?variable=${encodeURIComponent(variable)}`);
+    if (!Array.isArray(rows)) throw new Error("La respuesta del comparador no tiene el formato esperado.");
+    if (!rows.length) {
+      renderDashboardState(tbody, "No hay cultivos activos visibles para comparar.");
+      return;
+    }
+    const readingsByCrop = new Map();
+    dashboardCrops.forEach((crop) => {
+      const reading = crop.latest_measurements.find((item) => item.tipo_variable === variable);
+      if (reading) readingsByCrop.set(crop.id, reading);
+    });
+    rows.forEach((item) => {
+      const reading = item.measurement;
+      const evaluatedReading = readingsByCrop.get(item.crop_id);
+      const state = !reading || !evaluatedReading
+        ? "neutral"
+        : evaluatedReading.status === "alert" ? "alert" : "normal";
+      const row = document.createElement("tr");
+      if (state === "alert") row.classList.add("table-danger");
+      [
+        item.crop_name,
+        reading ? reading.valor : "Sin mediciones",
+        reading ? reading.unidad : "—",
+        reading ? formatTimestamp(reading.timestamp) : "—",
+      ].forEach((value) => addCell(row, value));
+      const status = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = `dashboard-badge dashboard-badge--${state}`;
+      badge.textContent = !reading
+        ? "Sin datos"
+        : !evaluatedReading ? "Estado no disponible"
+          : state === "alert" ? "Fuera de umbral" : "Sin alerta reportada";
+      status.append(badge);
+      row.append(status);
+      tbody.append(row);
+    });
+  } catch (error) {
+    renderDashboardState(tbody, `No se pudo cargar el comparador: ${error.message}`, { error: true, retry: refreshComparison });
+    $("#compare-message").textContent = "Comprueba la conexión e inténtalo nuevamente.";
+    notify(error.message);
+  }
 }
 
 async function refreshAlerts() {
@@ -520,6 +652,12 @@ function showAllocationDetails(details) {
 
 $("#login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const submitButton = event.currentTarget.querySelector('button[type="submit"]');
+  const message = $("#login-message");
+  submitButton.disabled = true;
+  submitButton.textContent = "Validando...";
+  message.textContent = "";
+  message.classList.remove("message--error");
   try {
     const result = await api("/auth/login", {
       method: "POST",
@@ -528,7 +666,11 @@ $("#login-form").addEventListener("submit", async (event) => {
     auth.setToken(result.access_token);
     await showApp(result.role);
   } catch (error) {
-    notify(error.message, "#login-message");
+    message.textContent = error.message;
+    message.classList.add("message--error");
+  } finally {
+    submitButton.disabled = false;
+    submitButton.textContent = "Iniciar sesión";
   }
 });
 
@@ -587,6 +729,10 @@ window.addEventListener("popstate", () => {
 
 $("#compare-variable").addEventListener("change", () => {
   refreshComparison().catch((error) => notify(error.message));
+});
+
+$("#dashboard-refresh").addEventListener("click", () => {
+  refreshDashboard();
 });
 
 $("#history-form").addEventListener("submit", async (event) => {
@@ -1096,5 +1242,19 @@ $("#allocation-rows").addEventListener("click", async (event) => {
 });
 
 $("#allocation-detail-close").addEventListener("click", () => $("#allocation-detail").close());
+
+function loadRecoveryTokenFromHash() {
+  if (!window.location.hash.startsWith("#reset=")) return;
+  try {
+    const token = decodeURIComponent(window.location.hash.slice("#reset=".length));
+    if (!token) return;
+    $("#recovery-token").value = token;
+    $("#recovery-details").open = true;
+  } catch {
+    notify("El enlace de recuperación no contiene un token válido.", "#login-message");
+  }
+}
+
+loadRecoveryTokenFromHash();
 
 if (auth.getToken()) showApp();

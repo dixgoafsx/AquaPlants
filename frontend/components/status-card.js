@@ -1,6 +1,6 @@
-export function statusCard(title, value, status, icon = "✔") {
+export function statusCard(title, value, status, icon = "✔", state = "normal") {
   const article = document.createElement("article");
-  article.className = "status-card";
+  article.className = `status-card status-card--${state}`;
   const iconElement = document.createElement("span");
   iconElement.className = "status-icon";
   iconElement.setAttribute("aria-hidden", "true");
